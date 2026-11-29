@@ -1,0 +1,75 @@
+@page "/ask"
+@using WebtoonRecap.Core.Abstractions
+@using WebtoonRecap.Core.Models
+@inject IRagClient Rag
+@inject WebtoonRecap.Web.Services.WorksCache WorksCache
+
+<PageTitle>스포 없이 질문하기</PageTitle>
+
+<h1>스포 없이 질문하기</h1>
+<p class="text-muted">"이 사람 누구였지?" 같은 질문을, 읽은 회차까지의 내용만으로 답합니다.</p>
+
+<WorkPicker Loading="@loadingWorks" @bind-WorkId="workId" @bind-UpToEpisode="upTo" Works="@works" LoadError="@loadError" />
+
+<div class="input-group mb-3">
+    <input class="form-control" placeholder="예) 주인공의 스승은 누구였지?" @bind="question" @bind:event="oninput"
+           @onkeydown="@(e => e.Key == "Enter" ? Submit() : Task.CompletedTask)" />
+    <button class="btn btn-primary" disabled="@(busy || string.IsNullOrWhiteSpace(question))" @onclick="Submit">질문</button>
+</div>
+
+@if (error is not null) { <div class="alert alert-danger">@error</div> }
+@if (answer is not null)
+{
+    <div class="card">
+        <div class="card-body">
+            <p style="white-space: pre-line">@answer.Answer</p>
+            @if (answer.Sources.Count > 0)
+            {
+                <details>
+                    <summary>근거 (@answer.Sources.Count)</summary>
+                    <ul class="small">
+                        @foreach (var s in answer.Sources) { <li><b>@s.Episode 화</b> — @s.Snippet</li> }
+                    </ul>
+                </details>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<WorkInfo> works = [];
+    private string? loadError;
+    private string workId = "";
+    private int upTo = 1;
+    private string question = "";
+    private bool busy;
+    private string? error;
+    private AskResult? answer;
+
+    protected override async Task OnInitializedAsync()
+    {
+        loadingWorks = true;
+        try { await LoadWorksAsync(); } finally { loadingWorks = false; }
+    }
+
+    private bool loadingWorks = true;
+
+    private async Task LoadWorksAsync()
+    {
+        try
+        {
+            works = await WorksCache.GetAsync();
+            if (works.Count > 0) { workId = works[0].WorkId; upTo = works[0].EpisodeCount; }
+        }
+        catch (Exception ex) { loadError = $"rag-service 에 연결할 수 없습니다 ({ex.Message})."; }
+    }
+
+    private async Task Submit()
+    {
+        if (busy || string.IsNullOrWhiteSpace(question)) return;
+        busy = true; error = null;
+        try { answer = await Rag.AskAsync(new AskRequest(workId, upTo, question)); }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+}

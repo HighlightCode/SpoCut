@@ -1,0 +1,29 @@
+@using WebtoonRecap.Core.Models
+
+@if (Value is not null)
+{
+    <div class="job-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@Value.Pct">
+        <div class="d-flex justify-content-between align-items-baseline small mb-1">
+            <span>@(Value.Label ?? "진행 중")</span>
+            <span class="text-nowrap">
+                <b>@Value.Pct%</b>
+                · 경과 @Fmt(ElapsedSeconds)
+                @if (Eta is { } eta) { <text> · 남은 시간 약 @Fmt(eta)</text> }
+            </span>
+        </div>
+        <div class="progress" style="height: 10px">
+            <div class="progress-bar @(Value.Pct < 100 ? "progress-bar-striped progress-bar-animated" : "bg-success")" style="width: @(Value.Pct)%"></div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public JobProgress? Value { get; set; }
+    [Parameter] public int ElapsedSeconds { get; set; }
+
+    // 이미지 한 장이 몇 분씩 걸려 진행이 들쭉날쭉하므로 15~90% 사이에서만 대략적인 예상을 보여준다
+    // (90% 뒤는 위치 확인·GIF 합성이라 비율로 예상하면 틀린다)
+    private int? Eta => Value is { Pct: >= 15 and < 90 } v ? (int)(ElapsedSeconds * (100.0 - v.Pct) / v.Pct) : null;
+
+    private static string Fmt(int s) => s >= 60 ? $"{s / 60}분 {s % 60:00}초" : $"{s}초";
+}

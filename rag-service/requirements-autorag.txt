@@ -1,0 +1,10 @@
+# AutoRAG (https://github.com/Marker-Inc-Korea/AutoRAG) — 파이프라인 최적화/평가 + 최적 파이프라인 실행
+# 별도 venv(.venv-autorag) 에 설치 권장:
+#   py -3.12 -m venv .venv-autorag
+#   .\.venv-autorag\Scripts\python -m pip install --retries 0 --timeout 30 -r requirements-autorag.txt
+# - 다운로드 약 505MB (295개 패키지). [ko] = 한국어 형태소 분석기(kiwipiepy, konlpy) 포함, 약 110MB
+# - Python 3.10~3.12 만 지원 (3.13 이상 불가)
+# - AutoRAG 가 pandas<3 을 요구해서 기본 환경(.venv)의 pandas 를 내릴 수 있으므로 환경을 분리한다
+# - 전역 pip.ini 에 접속 불가 extra-index-url 이 있으면 --retries 0 이 없을 때 극도로 느려짐
+-r requirements.txt
+AutoRAG[ko]>=0.3.0

@@ -1,0 +1,50 @@
+# AutoRAG optimization config - retrieval only (lexical_retrieval), runs without any API key.
+# Keep this file ASCII-only: AutoRAG copies it into the trial folder and re-reads it with the
+# Windows default codec (cp949), which breaks on non-ASCII comments.
+# Verified with AutoRAG 0.3.27 (nodes: lexical_retrieval / semantic_retrieval / hybrid_retrieval).
+#
+# What is compared: BM25 with ko_kiwi (Korean morphological tokenizer) vs space (whitespace tokenizer).
+# ko_okt / ko_kkma need a JVM (konlpy); JPype cannot start the JVM on the dev PC
+# ("UnsatisfiedLinkError: D:\: Can't find dependent libraries"), so they are left out.
+# top_k is generous on purpose: the service drops documents after the reader's episode,
+# so enough results must remain after that filter.
+#
+# When an OpenAI key (or a local embedding model) is available, uncomment the blocks below
+# to evaluate semantic and hybrid retrieval together.
+#
+# vectordb:
+#   - name: openai_chroma
+#     db_type: chroma
+#     client_type: persistent
+#     embedding_model: openai_embed_3_small
+#     collection_name: openai_embed_3_small
+#     path: ${PROJECT_DIR}/resources/chroma
+
+node_lines:
+  - node_line_name: retrieve_node_line
+    nodes:
+      - node_type: lexical_retrieval
+        strategy:
+          metrics: [retrieval_f1, retrieval_recall, retrieval_ndcg, retrieval_mrr]
+        top_k: 20
+        modules:
+          - module_type: bm25
+            bm25_tokenizer: [ko_kiwi, space]
+      # - node_type: semantic_retrieval
+      #   strategy:
+      #     metrics: [retrieval_f1, retrieval_recall, retrieval_ndcg, retrieval_mrr]
+      #   top_k: 20
+      #   modules:
+      #     - module_type: vectordb
+      #       vectordb: openai_chroma
+      # - node_type: hybrid_retrieval
+      #   strategy:
+      #     metrics: [retrieval_f1, retrieval_recall, retrieval_ndcg, retrieval_mrr]
+      #   top_k: 20
+      #   modules:
+      #     - module_type: hybrid_rrf
+      #       weight_range: (4, 80)
+      #     - module_type: hybrid_cc
+      #       normalize_method: [mm, tmm, z, dbsf]
+      #       weight_range: (0.0, 1.0)
+      #       test_weight_size: 21

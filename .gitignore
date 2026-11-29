@@ -1,0 +1,42 @@
+# ===== .NET 빌드 산출물 =====
+bin/
+obj/
+.vs/
+build-check/
+tools/
+*.user
+*.suo
+
+# 웹이 런타임에 만드는 결과 이미지
+src/WebtoonRecap.Web/wwwroot/recaps/
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+.venv/
+.venv-autorag/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# ===== 비밀 값 (예시 파일만 커밋) =====
+.env
+.env.*
+!.env.example
+
+# ===== 데이터 전체 제외 (원문·요약 캐시·AutoRAG 결과·레퍼런스·생성 이미지) =====
+# 작품 원문과 생성물은 저작권·용량 문제로 저장소에 올리지 않는다.
+data/
+
+# ===== 로컬 전용 =====
+docs/local/
+.claude/settings.local.json
+
+# ===== 에디터 · OS · 로그 =====
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

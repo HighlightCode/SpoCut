@@ -1,0 +1,183 @@
+﻿@page "/"
+@using WebtoonRecap.Core.Abstractions
+@using WebtoonRecap.Core.Models
+@inject IRagClient Rag
+@inject WebtoonRecap.Web.Services.WorksCache WorksCache
+@inject IRecapPipeline Pipeline
+
+<PageTitle>SpoCut · 정주행 요약</PageTitle>
+
+<section class="hero">
+    <span class="hero-chip">SPOILER-FREE RECAP</span>
+    <h1>어디까지 읽었나요?</h1>
+    <p>읽은 회차까지만 사용해 스포일러 없이 줄거리를 정리하고, 핵심 장면을 한 장의 세로 컷으로 이어 붙여 드려요.</p>
+</section>
+
+<section class="panel">
+    <WorkPicker Loading="@loadingWorks" @bind-WorkId="workId" @bind-UpToEpisode="upTo" Works="@works" LoadError="@loadError" />
+
+    <div class="options">
+        <div>
+            <label class="field-label" for="scenes">장면 수 <b class="text-white">@maxScenes</b></label>
+            <input id="scenes" type="range" class="form-range" min="2" max="10" @bind="maxScenes" @bind:event="oninput" />
+        </div>
+
+        <div class="form-check form-switch option-switch">
+            <input class="form-check-input" type="checkbox" role="switch" id="genImages" @bind="generateImages" />
+            <label class="form-check-label fw-semibold" for="genImages">장면 이미지도 생성</label>
+            <div class="form-text">Codex CLI 등 이미지 백엔드 사용 · 인물·배경은 저장된 레퍼런스로 일관되게 · 컷당 1분 안팎</div>
+        </div>
+    </div>
+
+    <div class="panel-actions">
+        <button class="btn btn-primary cta" disabled="@(busy || string.IsNullOrEmpty(workId))" @onclick="Generate">
+            @(busy ? "생성 중..." : generateImages ? "요약 + 이미지 만들기" : "요약 만들기")
+        </button>
+        @if (busy)
+        {
+            <span class="status"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>@status</span>
+        }
+    </div>
+
+    @if (busy && jobProgress is not null)
+    {
+        <div class="mt-3"><JobProgressBar Value="jobProgress" ElapsedSeconds="ElapsedSeconds" /></div>
+    }
+
+    @if (error is not null) { <div class="alert alert-danger mt-3 mb-0">@error</div> }
+</section>
+
+@if (result is not null)
+{
+    <article class="panel">
+        <header class="result-head">
+            <h2>@(result.Text.UpToEpisode)화까지 줄거리</h2>
+            <span class="safe-chip" title="읽은 회차 이후의 원문은 요약에 사용하지 않았어요">✂ @(result.Text.UpToEpisode)화 이후 내용 제외</span>
+            @if (result.Text.Mode == "mock")
+            {
+                <span class="mock-chip" title="OPENAI_API_KEY 가 없어 원문 문장 추출로 대신한 결과">목업 모드</span>
+            }
+        </header>
+
+        <p class="summary-text">@result.Text.Summary</p>
+
+        @if (result.Text.Characters.Count > 0)
+        {
+            <div class="section-title">등장인물</div>
+            <div class="chip-list">
+                @foreach (var c in result.Text.Characters) { <span class="chip">@c</span> }
+            </div>
+        }
+    </article>
+
+    @if (result.StitchedImageUrl is not null)
+    {
+        <section class="strip">
+            <div class="strip-head">
+                <span>한 장 요약 · 이미지 백엔드 @result.ImageBackend</span>
+                <a class="btn btn-sm btn-outline-light" href="@result.StitchedImageUrl" download>이미지 저장</a>
+            </div>
+            <div class="strip-body">
+                <a href="@result.StitchedImageUrl" target="_blank">
+                    <img src="@result.StitchedImageUrl" class="strip-img" alt="요약 이미지" />
+                </a>
+            </div>
+        </section>
+    }
+
+    <section class="panel">
+        <div class="section-title mt-0">장면</div>
+        <ol class="timeline">
+            @foreach (var s in result.Text.Scenes)
+            {
+                var rendered = result.RenderedScenes.FirstOrDefault(r => r.Order == s.Order);
+                <li>
+                    <span class="ep-range">@s.FromEpisode~@(s.ToEpisode)화</span>
+                    <span class="caption">@s.Caption</span>
+                    @if (rendered is not null && rendered.References.Count > 0)
+                    {
+                        <div class="chip-list mt-2">
+                            @foreach (var refName in rendered.References)
+                            {
+                                <span class="chip chip-ref" title="이 컷에 첨부된 레퍼런스">@refName</span>
+                            }
+                        </div>
+                    }
+                </li>
+            }
+        </ol>
+    </section>
+}
+
+@code {
+    private IReadOnlyList<WorkInfo> works = [];
+    private string? loadError;
+    private string workId = "";
+    private int upTo = 1;
+    private int maxScenes = 6;
+    private bool generateImages;
+
+    private bool busy;
+    private JobProgress? jobProgress;
+    private DateTime startedAt;
+    private int ElapsedSeconds => (int)(DateTime.UtcNow - startedAt).TotalSeconds;
+
+    private async Task TickAsync()
+    {   // 진행도는 서버에서 2초마다 오지만 경과 시간은 1초마다 갱신
+        while (busy) { await Task.Delay(1000); await InvokeAsync(StateHasChanged); }
+    }
+    private string status = "";
+    private string? error;
+    private RecapResult? result;
+
+    // 공유 링크: /?work=sample-novel&upTo=6&scenes=4 → 해당 조건의 텍스트 요약을 바로 보여줌 (이미지는 자동 생성하지 않음)
+    [SupplyParameterFromQuery(Name = "work")] public string? QueryWork { get; set; }
+    [SupplyParameterFromQuery(Name = "upTo")] public int? QueryUpTo { get; set; }
+    [SupplyParameterFromQuery(Name = "scenes")] public int? QueryScenes { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        loadingWorks = true;
+        try { await LoadWorksAsync(); } finally { loadingWorks = false; }
+    }
+
+    private bool loadingWorks = true;
+
+    private async Task LoadWorksAsync()
+    {
+        try
+        {
+            works = await WorksCache.GetAsync();
+            if (works.Count > 0) { workId = works[0].WorkId; upTo = works[0].EpisodeCount; }
+        }
+        catch (Exception ex)
+        {
+            loadError = $"rag-service 에 연결할 수 없습니다 ({ex.Message}). rag-service 를 먼저 실행하세요.";
+            return;
+        }
+
+        var linked = works.FirstOrDefault(w => w.WorkId == QueryWork);
+        if (linked is not null && QueryUpTo is > 0)
+        {
+            workId = linked.WorkId;
+            upTo = Math.Min(QueryUpTo.Value, linked.EpisodeCount);
+            if (QueryScenes is > 0) maxScenes = Math.Clamp(QueryScenes.Value, 2, 10);
+            loadingWorks = false; StateHasChanged();
+            await Generate();
+        }
+    }
+
+    private async Task Generate()
+    {
+        busy = true; error = null; result = null; jobProgress = null; startedAt = DateTime.UtcNow;
+        _ = TickAsync();
+        var progress = new Progress<string>(m => { status = m; InvokeAsync(StateHasChanged); });
+        try
+        {
+            result = await Pipeline.RunAsync(new RecapRequest(workId, upTo, maxScenes, generateImages), progress,
+                percent: new Progress<JobProgress>(p => { jobProgress = p; InvokeAsync(StateHasChanged); }));
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+}

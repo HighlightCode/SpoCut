@@ -1,0 +1,87 @@
+@page "/history"
+@using WebtoonRecap.Core.Abstractions
+@using WebtoonRecap.Core.Models
+@inject IRecapPipeline Pipeline
+
+<PageTitle>이전 질문 확인하기</PageTitle>
+
+<h1>이전 질문 확인하기</h1>
+<p class="text-muted">
+    예전에 만든 다시보기 GIF를 다시 보고 저장할 수 있습니다. 카드를 누르면 콘티와 쓰인 레퍼런스까지 볼 수 있어요.
+</p>
+
+@if (loadError is not null)
+{
+    <div class="alert alert-danger">@loadError</div>
+}
+else if (items is null)
+{
+    <p class="text-muted">불러오는 중...</p>
+}
+else if (items.Count == 0)
+{
+    <div class="alert alert-secondary">아직 만든 GIF가 없습니다. <a href="replay">다시보기</a>에서 만들어 보세요.</div>
+}
+else
+{
+    <div class="row g-2 mb-3">
+        <div class="col-md-5">
+            <select class="form-select" @bind="workFilter">
+                <option value="">모든 작품</option>
+                @foreach (var w in items.Select(i => (i.WorkId, i.Title)).Distinct())
+                {
+                    <option value="@w.WorkId">@w.Title</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-7 small text-muted align-self-center">@Filtered.Count()개</div>
+    </div>
+
+    <div class="row g-3">
+        @foreach (var it in Filtered)
+        {
+            var r = it.Gif.Result;
+            var sb = r.Storyboard;
+            var key = it.Gif.LocalUrl;
+            <div class="col-sm-6 col-lg-4">
+                <div class="card h-100 @(selected == key ? "border-primary" : "")" role="button" @onclick="() => Toggle(key)">
+                    <img src="@it.Gif.LocalUrl" class="card-img-top" loading="lazy" alt="다시보기 GIF" style="object-fit: cover; height: 220px" />
+                    <div class="card-body py-2">
+                        <div class="fw-semibold">@it.Title</div>
+                        <div>@sb.FromEpisode~@sb.ToEpisode 화 다시보기</div>
+                        <div class="small text-muted">
+                            @it.CreatedAt · @((r.TotalMs / 1000.0).ToString("0"))초 · @sb.Beats.Count 컷
+                            @if (sb.CutsPerEpisode > 1) { <text> (회차당 @sb.CutsPerEpisode 컷)</text> }
+                        </div>
+                        <div class="small text-muted">이미지 @r.Backend · 콘티 @r.Llm</div>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+
+    @if (Filtered.FirstOrDefault(i => i.Gif.LocalUrl == selected) is { } open)
+    {
+        <hr />
+        <h2 class="h4">@open.Title · @open.Gif.Result.Storyboard.FromEpisode~@open.Gif.Result.Storyboard.ToEpisode 화</h2>
+        <GifResultView Gif="open.Gif" />
+    }
+}
+
+@code {
+    private IReadOnlyList<RecapGifEntry>? items;
+    private string? loadError;
+    private string workFilter = "";
+    private string? selected;
+
+    private IEnumerable<RecapGifEntry> Filtered
+        => (items ?? []).Where(i => workFilter == "" || i.WorkId == workFilter);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { items = await Pipeline.GetGifHistoryAsync(); }
+        catch (Exception ex) { loadError = $"rag-service 에 연결할 수 없습니다 ({ex.Message})."; }
+    }
+
+    private void Toggle(string key) => selected = selected == key ? null : key;
+}

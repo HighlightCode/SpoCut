@@ -1,0 +1,21 @@
+# Local Ollama semantic retrieval. ASCII-only for AutoRAG on Windows.
+vectordb:
+  - name: local_chroma
+    db_type: chroma
+    client_type: persistent
+    embedding_model:
+      - type: ollama
+        model_name: bge-m3
+        base_url: http://127.0.0.1:11434
+    collection_name: bge_m3
+    path: ${PROJECT_DIR}/resources/chroma
+node_lines:
+  - node_line_name: retrieve_node_line
+    nodes:
+      - node_type: semantic_retrieval
+        strategy:
+          metrics: [retrieval_f1, retrieval_recall, retrieval_ndcg, retrieval_mrr]
+        top_k: 20
+        modules:
+          - module_type: vectordb
+            vectordb: local_chroma

@@ -1,0 +1,163 @@
+@page "/replay"
+@using WebtoonRecap.Core.Abstractions
+@using WebtoonRecap.Core.Models
+@inject IRagClient Rag
+@inject WebtoonRecap.Web.Services.WorksCache WorksCache
+@inject IRecapPipeline Pipeline
+
+<PageTitle>다시보기 GIF</PageTitle>
+
+<h1>직전 회차 다시보기 GIF</h1>
+<p class="text-muted">
+    읽은 회차 직전 몇 화를 짧은 움짤로 다시 봅니다. 원문 대사는 말풍선으로, 줄거리는 자막으로 들어가고,
+    인물·배경은 저장된 레퍼런스를 붙여 매번 같은 모습으로 그립니다. 읽은 회차 이후 내용은 쓰지 않습니다.
+</p>
+
+<WorkPicker Loading="@loadingWorks" @bind-WorkId="workId" @bind-UpToEpisode="upTo" Works="@works" LoadError="@loadError" />
+
+<div class="row g-3 mb-3">
+    <div class="col-md-6">
+        <label class="form-label">시작 회차 (최대 10화)</label>
+        <input type="number" class="form-control" min="1" max="@upTo" @bind="fromEpisode" />
+        <label class="form-label mt-2">영상 총 길이 (분)</label>
+        <input type="number" class="form-control" min="0.5" max="10" step="0.5" @bind="durationMinutes" @bind:event="oninput" />
+    </div>
+    <div class="col-md-6">
+        <label class="form-label">요약 분량 (회차당 컷 수)</label>
+        <select class="form-select" @bind="cuts" @bind:event="oninput">
+            <option value="1">간단히 — 회차당 1컷</option>
+            <option value="2">보통 — 회차당 2컷</option>
+            <option value="3">자세히 — 회차당 3컷</option>
+        </select>
+        <div class="form-text">
+            총 @TotalCuts 컷 → 컷당 약 @SecondsPerCut 초.
+            @if (SecondsPerCut > 25) { <span class="text-warning">컷당 시간이 길어 느려 보일 수 있어요. 요약 분량을 늘리거나 길이를 줄여 보세요.</span> }
+            else if (SecondsPerCut < 6) { <span class="text-warning">컷당 시간이 짧아 글을 읽기 어려울 수 있어요.</span> }
+        </div>
+        <div class="form-check mt-2">
+            <input class="form-check-input" type="checkbox" id="rich" @bind="richDialogue" />
+            <label class="form-check-label" for="rich">대화·자막 풍부하게 (컷당 대사 최대 4줄, 아래 글 4줄)</label>
+        </div>
+        <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="grid" @bind="grid" />
+            <label class="form-check-label" for="grid">빠르게 만들기 (2x2 한 장으로 4컷씩 생성 — 호출 횟수 1/4, 컷 해상도는 조금 낮아요)</label>
+        </div>
+        <label class="form-label mt-2">콘티 작성</label>
+        <select class="form-select" @bind="llmChoice">
+            <option value="">자동 (API 키 없으면 Codex)</option>
+            <option value="codex">Codex CLI</option>
+            <option value="ollama">로컬 Ollama</option>
+            <option value="openai">OpenAI API</option>
+            <option value="mock">원문 추출 (빠름, 정확도 낮음)</option>
+        </select>
+    </div>
+</div>
+
+<button class="btn btn-primary" disabled="@(busy || string.IsNullOrEmpty(workId))" @onclick="Generate">
+    @(busy ? "만드는 중..." : "다시보기 GIF 만들기")
+</button>
+<span class="ms-3 small text-muted">처음 쓰는 인물·장소는 레퍼런스를 먼저 만들어 시간이 더 걸립니다 (Codex 기준 컷당 1분 안팎). 같은 범위는 저장된 결과를 재사용합니다.</span>
+
+@if (busy)
+{
+    <div class="mt-3">
+        @if (jobProgress is not null) { <JobProgressBar Value="jobProgress" ElapsedSeconds="ElapsedSeconds" /> }
+        else { <div class="progress" style="height: 6px"><div class="progress-bar progress-bar-striped progress-bar-animated w-100"></div></div> }
+        <ul class="small text-muted mt-2 mb-0">
+            @foreach (var line in logLines.TakeLast(6)) { <li>@line</li> }
+        </ul>
+    </div>
+}
+@if (error is not null) { <div class="alert alert-danger mt-3">@error</div> }
+
+@if (gif is not null)
+{
+    <hr />
+    <GifResultView Gif="gif" />
+}
+
+@code {
+    // 링크: /replay?work=sample-novel&upTo=8&recent=3 → 값만 채움 (생성은 버튼으로, Codex 사용량 보호)
+    [SupplyParameterFromQuery(Name = "work")] public string? QueryWork { get; set; }
+    [SupplyParameterFromQuery(Name = "upTo")] public int? QueryUpTo { get; set; }
+    [SupplyParameterFromQuery(Name = "recent")] public int? QueryRecent { get; set; }
+
+    private IReadOnlyList<WorkInfo> works = [];
+    private string? loadError;
+    private string workId = "";
+    private int upTo = 1;
+    private int recent = 3;
+    private int fromEpisode = 1;
+    private double durationMinutes = 1;
+    private int cuts = 1;
+    private bool richDialogue = true;
+    private bool grid = true;
+    private string llmChoice = "";
+
+    private bool busy;
+    private JobProgress? jobProgress;
+    private DateTime startedAt;
+    private int ElapsedSeconds => (int)(DateTime.UtcNow - startedAt).TotalSeconds;
+
+    private async Task TickAsync()
+    {   // 진행도는 서버에서 2초마다 오지만 경과 시간은 1초마다 갱신
+        while (busy) { await Task.Delay(1000); await InvokeAsync(StateHasChanged); }
+    }
+    private readonly List<string> logLines = [];
+    private string? error;
+    private RecapGif? gif;
+
+    private int FromEp => Math.Max(1, upTo - recent + 1);
+    private int TotalCuts => Math.Max(1, upTo - fromEpisode + 1) * cuts;
+    private int SecondsPerCut => (int)Math.Round(durationMinutes * 60 / TotalCuts);
+
+    protected override async Task OnInitializedAsync()
+    {
+        loadingWorks = true;
+        try { await LoadWorksAsync(); } finally { loadingWorks = false; }
+    }
+
+    private bool loadingWorks = true;
+
+    private async Task LoadWorksAsync()
+    {
+        try
+        {
+            works = await WorksCache.GetAsync();
+            if (works.Count > 0) { workId = works[0].WorkId; upTo = works[0].EpisodeCount; }
+        }
+        catch (Exception ex)
+        {
+            loadError = $"rag-service 에 연결할 수 없습니다 ({ex.Message}).";
+            return;
+        }
+        var linked = works.FirstOrDefault(w => w.WorkId == QueryWork);
+        if (linked is not null)
+        {
+            workId = linked.WorkId;
+            if (QueryUpTo is > 0) upTo = Math.Min(QueryUpTo.Value, linked.EpisodeCount);
+        }
+        if (QueryRecent is > 0) recent = Math.Clamp(QueryRecent.Value, 1, 5);
+    }
+
+    private async Task Generate()
+    {
+        busy = true; error = null; gif = null; logLines.Clear(); jobProgress = null; startedAt = DateTime.UtcNow;
+        _ = TickAsync();
+        var progress = new Progress<string>(m => { logLines.Add(m); InvokeAsync(StateHasChanged); });
+        try
+        {
+            if (fromEpisode < 1 || fromEpisode > upTo || upTo - fromEpisode >= 10)
+                throw new InvalidOperationException("시작 회차부터 선택한 회차까지 최대 10화여야 합니다.");
+            if (durationMinutes < 0.5 || durationMinutes > 10)
+                throw new InvalidOperationException("영상 길이는 0.5분~10분 사이로 입력하세요.");
+            gif = await Pipeline.RunGifAsync(
+                new GifRequest(workId, upTo, recent, Llm: string.IsNullOrEmpty(llmChoice) ? null : llmChoice,
+                    FromEpisode: fromEpisode, DurationSeconds: (int)Math.Round(durationMinutes * 60),
+                    CutsPerEpisode: cuts, Grid: grid, RichDialogue: richDialogue), progress,
+                percent: new Progress<JobProgress>(p => { jobProgress = p; InvokeAsync(StateHasChanged); }));
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+}

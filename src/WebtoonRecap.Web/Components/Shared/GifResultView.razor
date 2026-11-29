@@ -1,0 +1,70 @@
+@using WebtoonRecap.Core.Models
+
+@{
+    var sb = Gif.Result.Storyboard;
+    var refsByCut = Gif.Result.Panels.GroupBy(p => (p.Episode, p.Cut)).ToDictionary(g => g.Key, g => g.First().References);
+    var msByPart = (Gif.Result.Timeline ?? []).GroupBy(t => t.Part).ToDictionary(g => g.Key, g => g.Sum(t => t.Ms));
+    var multiCut = sb.CutsPerEpisode > 1;
+}
+    <div class="row">
+        <div class="col-lg-6 text-center mb-3">
+            <img src="@Gif.LocalUrl" class="border rounded" style="width: 100%; max-width: 480px; height: auto" alt="다시보기 GIF" />
+            <div class="mt-2">
+                <a class="btn btn-outline-secondary btn-sm" href="@Gif.LocalUrl" download>GIF 저장</a>
+                <span class="small text-muted ms-2">
+                    이미지: @Gif.Result.Backend · 콘티: @Gif.Result.Llm
+                    @if (Gif.Result.TotalMs > 0)
+                    {
+                        <text> · 길이 @((Gif.Result.TotalMs / 1000.0).ToString("0.0"))초 (초당 @Gif.Result.ReadCps 자 읽기 기준)</text>
+                    }
+                </span>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <h3>@sb.FromEpisode~@sb.ToEpisode 화 콘티</h3>
+            @foreach (var b in sb.Beats)
+            {
+                <div class="card mb-2">
+                    <div class="card-body py-2">
+                        <span class="badge text-bg-warning me-1">@b.Episode 화@(multiCut ? $" {b.Cut}컷" : "")</span> @b.Narration
+                        @if (msByPart.TryGetValue(multiCut ? $"{b.Episode}화-{b.Cut}" : $"{b.Episode}화", out var ms))
+                        {
+                            <span class="small text-muted ms-1">(@((ms / 1000.0).ToString("0.0"))초)</span>
+                        }
+                        @foreach (var d in b.Dialogues ?? [])
+                        {
+                            <div class="mt-1 ps-2 border-start border-3">
+                                <b>@d.Speaker</b> “@d.Line”
+                                @if (d.Adapted)
+                                {
+                                    <span class="badge text-bg-secondary ms-1" title="원문에 대사가 없는 회차라 그 회차 내용만으로 만든 대사">각색</span>
+                                }
+                                else
+                                {
+                                    <span class="badge text-bg-light border ms-1" title="원문 대사 그대로">원문</span>
+                                }
+                            </div>
+                        }
+                        @if (refsByCut.TryGetValue((b.Episode, b.Cut), out var refs) && refs.Count > 0)
+                        {
+                            <div class="mt-1">
+                                @foreach (var r in refs)
+                                {
+                                    <span class="badge rounded-pill text-bg-light border me-1" title="이 컷에 첨부된 레퍼런스">@r</span>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+            @if (sb.OpenThreads is { Count: > 0 })
+            {
+                <h5 class="mt-3">@(sb.ToEpisode + 1)화 전에 기억할 것</h5>
+                <ul>@foreach (var t in sb.OpenThreads) { <li>@t</li> }</ul>
+            }
+        </div>
+    </div>
+
+@code {
+    [Parameter, EditorRequired] public RecapGif Gif { get; set; } = default!;
+}
